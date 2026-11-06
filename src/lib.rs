@@ -2,6 +2,8 @@
 
 //! `skeg-client` - async TCP client for the skeg binary protocol.
 
+pub mod metadata;
+
 use bytes::{Bytes, BytesMut};
 pub use skeg_proto::NativeCapabilities;
 use skeg_proto::{
