@@ -227,6 +227,12 @@ impl Client {
     /// Sends one command and reads its reply. An error frame is
     /// [`Error::Server`]; the connection stays usable after it.
     ///
+    /// The stream is taken out of the client for the call and put back only
+    /// once a whole reply has been read. A call that fails, times out, or is
+    /// dropped before its reply leaves the client without a stream: every
+    /// later call is [`Error::Closed`], and nothing more is sent on a
+    /// connection whose next reply belongs to another request.
+    ///
     /// # Errors
     ///
     /// [`Error::Server`], [`Error::Timeout`] (connection closed), I/O.
@@ -234,42 +240,18 @@ impl Client {
         let frame = Frame::Array(args.iter().map(|a| Frame::Bulk(Bytes::copy_from_slice(a))).collect());
         let mut out = BytesMut::new();
         encode_frame(&frame, ProtoVersion::Resp3, &mut out);
+        let mut stream = self.stream.take().ok_or(Error::Closed)?;
         let timeout = self.timeout;
-        let reply = tokio::time::timeout(timeout, self.round_trip(&out)).await;
+        let reply = tokio::time::timeout(timeout, round_trip(&mut stream, &mut self.decoder, &out))
+            .await
+            .map_err(|_| Error::Timeout(timeout))??;
+        self.stream = Some(stream);
         match reply {
-            Ok(Ok(Frame::Error(line))) => Err(Error::Server(ServerError::parse(&line))),
-            Ok(Ok(Frame::BlobError { code, message })) => {
+            Frame::Error(line) => Err(Error::Server(ServerError::parse(&line))),
+            Frame::BlobError { code, message } => {
                 Err(Error::Server(ServerError::parse(&format!("{code} {message}"))))
             }
-            Ok(Ok(f)) => Ok(f),
-            Ok(Err(e)) => {
-                self.stream = None;
-                Err(e)
-            }
-            Err(_) => {
-                self.stream = None;
-                Err(Error::Timeout(timeout))
-            }
-        }
-    }
-
-    async fn round_trip(&mut self, request: &[u8]) -> Result<Frame> {
-        let stream = self.stream.as_mut().ok_or(Error::Closed)?;
-        stream.write_all(request).await?;
-        loop {
-            if let Some(f) = self.decoder.decode().map_err(|e| Error::Protocol(e.to_string()))? {
-                if matches!(f, Frame::Push(_)) {
-                    continue;
-                }
-                return Ok(f);
-            }
-            // Into the decoder's own buffer: no copy, and no 64 KiB array in
-            // every future that awaits a reply.
-            let buf = self.decoder.buf_mut();
-            buf.reserve(64 * 1024);
-            if stream.read_buf(buf).await? == 0 {
-                return Err(Error::Closed);
-            }
+            f => Ok(f),
         }
     }
 
@@ -427,6 +409,26 @@ impl Client {
             args.extend([b"FILTER".as_slice(), f]);
         }
         hits(self.call(&args).await?, opts.with_payload)
+    }
+}
+
+/// Writes `request` and reads one whole reply, pushes skipped.
+async fn round_trip(stream: &mut TcpStream, decoder: &mut FrameDecoder, request: &[u8]) -> Result<Frame> {
+    stream.write_all(request).await?;
+    loop {
+        if let Some(f) = decoder.decode().map_err(|e| Error::Protocol(e.to_string()))? {
+            if matches!(f, Frame::Push(_)) {
+                continue;
+            }
+            return Ok(f);
+        }
+        // Into the decoder's own buffer: no copy, and no 64 KiB array in
+        // every future that awaits a reply.
+        let buf = decoder.buf_mut();
+        buf.reserve(64 * 1024);
+        if stream.read_buf(buf).await? == 0 {
+            return Err(Error::Closed);
+        }
     }
 }
 
@@ -604,6 +606,59 @@ mod tests {
         let Err(Error::Server(e)) = Client::connect(addr, &opts).await else { panic!("refused") };
         assert_eq!(e.word, "WRONGPASS");
         assert!(!e.line.contains("s3cret"));
+    }
+
+    /// A call abandoned after its request went out leaves a reply in flight:
+    /// the connection is unusable from then on, and nothing more is sent on it.
+    #[tokio::test]
+    async fn a_cancelled_call_closes_the_connection_and_sends_nothing_more() {
+        use tokio::sync::{Notify, oneshot};
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let (got_a, a_seen) = oneshot::channel();
+        let release = std::sync::Arc::new(Notify::new());
+        let go = release.clone();
+        let peer = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut dec = FrameDecoder::new();
+            let mut seen = Vec::new();
+            let mut got_a = Some(got_a);
+            let mut buf = [0u8; 4096];
+            loop {
+                while let Some(f) = dec.decode().unwrap() {
+                    seen.push(args(&f));
+                    if seen.len() == 1 {
+                        s.write_all(b"%0\r\n").await.unwrap();
+                    } else if seen.len() == 2 {
+                        got_a.take().unwrap().send(()).unwrap();
+                        go.notified().await;
+                        let _ = s.write_all(b"+A\r\n").await;
+                    } else {
+                        let _ = s.write_all(b"+B\r\n").await;
+                    }
+                }
+                match s.read(&mut buf).await {
+                    Ok(0) | Err(_) => return seen,
+                    Ok(n) => dec.feed(&buf[..n]),
+                }
+            }
+        });
+        let mut c = Client::connect(addr, &ConnectOptions::default()).await.unwrap();
+        {
+            let call = c.call(&[b"ECHO", b"A"]);
+            tokio::pin!(call);
+            tokio::select! {
+                r = &mut call => panic!("A answered before the peer let it: {r:?}"),
+                r = a_seen => r.unwrap(),
+            }
+        }
+        release.notify_one();
+        let b = c.call(&[b"ECHO", b"B"]).await;
+        assert!(matches!(b, Err(Error::Closed)), "{b:?}");
+        drop(c);
+        let seen = peer.await.unwrap();
+        assert_eq!(seen.len(), 2, "B was sent on the connection: {seen:?}");
+        assert_eq!(seen[1], [b"ECHO".to_vec(), b"A".to_vec()]);
     }
 
     #[tokio::test]
