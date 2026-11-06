@@ -48,6 +48,9 @@ fn spawn_server(bin: &str) -> Option<Server> {
             "rw",
             "--protocol",
             "native",
+            // The store-wide figures are the operator's: as validate_native.py.
+            "--admin-channel",
+            "loopback",
             "--addr",
             &format!("127.0.0.1:{port}"),
             "--data-dir",
@@ -79,6 +82,26 @@ fn vector_of(v: &Value) -> Vec<f32> {
         .collect()
 }
 
+/// The vendored case file (tests/conformance/, written by
+/// scripts/sync_conformance.py from one server commit) or the one in
+/// `SKEG_CONFORMANCE_DIR`; either must hash to PROVENANCE.json, or the test
+/// fails before any case runs.
+fn case_file(name: &str) -> String {
+    use sha2::Digest;
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
+    let provenance: Value = serde_json::from_str(&std::fs::read_to_string(here.join("PROVENANCE.json")).unwrap()).unwrap();
+    let root = std::env::var_os("SKEG_CONFORMANCE_DIR").map_or(here, PathBuf::from);
+    let body = std::fs::read(root.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let got = format!("{:x}", sha2::Sha256::digest(&body));
+    let want = provenance["files"][name].as_str().expect("recorded");
+    assert_eq!(
+        got, want,
+        "{name} in {root:?} differs from PROVENANCE.json (server {}); run scripts/sync_conformance.py",
+        provenance["server_commit"]
+    );
+    String::from_utf8(body).unwrap()
+}
+
 /// Run one case; `Err(reason)` when it does not hold.
 async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
     let op = case["op"].as_str().unwrap();
@@ -99,17 +122,22 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
                 }
                 Err(e) => {
                     let text = e.to_string();
-                    if let Some(want_msg) = want.get("error_contains").and_then(Value::as_str) {
-                        return if text.contains(want_msg) {
-                            Ok(())
-                        } else {
-                            Err(format!("error {text:?} lacks {want_msg:?}"))
-                        };
+                    if !wants_err {
+                        return Err(format!("unexpected error: {text}"));
                     }
-                    if want.get("error_code").is_some() {
-                        return Ok(());
+                    // The code and the reason, each when the case names it.
+                    if let Some(code) = want.get("error_code").and_then(Value::as_u64) {
+                        match &e {
+                            skeg_client::ClientError::Server { code: got, .. } if u64::from(*got as u8) == code => {}
+                            other => return Err(format!("error {other:?} is not code {code}")),
+                        }
                     }
-                    return Err(format!("unexpected error: {text}"));
+                    if let Some(want_msg) = want.get("error_contains").and_then(Value::as_str)
+                        && !text.contains(want_msg)
+                    {
+                        return Err(format!("error {text:?} lacks {want_msg:?}"));
+                    }
+                    return Ok(());
                 }
             }
         };
@@ -250,17 +278,18 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// v1 cases whose state only the v2 cases build (a TurboQuant index): with
+/// those not driven, these assert nothing, so they are not driven either.
+const NEEDS_V2_STATE: &[&str] = &["vindex.list.v1.refuses.turboquant"];
+
 #[tokio::test]
 async fn native_conformance() {
-    let (Ok(bin), Ok(dir)) = (
-        std::env::var("SKEG_BIN"),
-        std::env::var("SKEG_CONFORMANCE_DIR"),
-    ) else {
-        eprintln!("skipping: set SKEG_BIN and SKEG_CONFORMANCE_DIR");
+    let Ok(bin) = std::env::var("SKEG_BIN") else {
+        assert!(std::env::var("SKEG_REQUIRE_SERVER").as_deref() != Ok("1"), "SKEG_REQUIRE_SERVER=1: set SKEG_BIN");
+        eprintln!("skipping: set SKEG_BIN");
         return;
     };
-    let path = PathBuf::from(dir).join("native-cases.jsonl");
-    let body = std::fs::read_to_string(&path).expect("read native-cases.jsonl");
+    let body = case_file("native-cases.jsonl");
     let cases: Vec<Value> = body
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -286,7 +315,7 @@ async fn native_conformance() {
             continue;
         }
         let version = case.get("version").and_then(Value::as_u64).unwrap_or(1);
-        if version != 1 || case["op"] == "native_hello" {
+        if version != 1 || case["op"] == "native_hello" || NEEDS_V2_STATE.contains(&case["id"].as_str().unwrap()) {
             not_driven += 1;
             continue;
         }
