@@ -1,13 +1,13 @@
 [package]
 name = "skeg-client"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/skegdb/skeg-client-rs"
 homepage = "https://github.com/skegdb/skeg-client-rs"
 authors = ["skeg contributors"]
-description = "Rust client for skeg (binary protocol)"
+description = "Rust client for skeg: RESP3, and the native protocol v1"
 keywords = ["vector-database", "skeg", "client"]
 categories = ["database", "api-bindings"]
 
