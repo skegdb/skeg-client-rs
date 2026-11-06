@@ -20,22 +20,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.88.0"
-      - name: build the skeg server and fetch the shared cases
-        # The case files ship with the engine, so one clone provides both the
-        # server to test against and the contract to test with.
+      - name: build the skeg server at the commit the case files came from
+        # tests/conformance/PROVENANCE.json names it; the vendored case files
+        # are checked against it by the test, never replaced by a branch tip.
         run: |
           set -euo pipefail
-          git clone --depth=1 https://github.com/skegdb/skeg /tmp/skeg-ci-src
+          commit=$(python3 -c "import json;print(json.load(open('tests/conformance/PROVENANCE.json'))['server_commit'])")
+          git clone https://github.com/skegdb/skeg /tmp/skeg-ci-src
+          git -C /tmp/skeg-ci-src checkout --detach "$commit"
           cd /tmp/skeg-ci-src
           cargo build --release -p skeg-server --locked
           echo "SKEG_BIN=/tmp/skeg-ci-src/target/release/skeg" >> "$GITHUB_ENV"
-          echo "SKEG_CONFORMANCE_DIR=/tmp/skeg-ci-src/conformance" >> "$GITHUB_ENV"
       - name: cargo test --test conformance
-        run: cargo test --test conformance -- --nocapture
-      - name: cases actually ran
-        # Without the env vars the test returns early and passes; that would
-        # be green while covering nothing.
-        run: |
-          set -euo pipefail
-          cargo test --test conformance -- --nocapture 2>&1 | tee /tmp/conf.log
-          grep -q 'native cases passed' /tmp/conf.log
+        # SKEG_REQUIRE_SERVER=1: without a server the test fails, it does not pass empty.
+        run: SKEG_REQUIRE_SERVER=1 cargo test --test conformance -- --nocapture

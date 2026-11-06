@@ -96,15 +96,18 @@ refused by the server. A reply in another frame version is rejected as
 
 ## Conformance
 
-`tests/conformance.rs` runs the shared native case files through
-`SkegClient`:
+`tests/conformance.rs` runs the server's native case file through
+`SkegClient`. The file is vendored in `tests/conformance/`, copied from one
+server commit by `scripts/sync_conformance.py`, which records the commit and
+the file's sha256 in `PROVENANCE.json`; the test refuses a file that differs.
 
 ```sh
-SKEG_BIN=/path/to/skeg SKEG_CONFORMANCE_DIR=/path/to/skeg/conformance cargo test
+SKEG_BIN=/path/to/skeg cargo test --test conformance
 ```
 
-Without both variables the test skips. `wire_only` cases are skipped by
-design; native v2 cases are counted as not driven.
+Without `SKEG_BIN` the test skips, unless `SKEG_REQUIRE_SERVER=1`. `wire_only`
+cases are skipped by design; native v2 cases, and the v1 cases that need
+their state, are counted as not driven.
 
 ## License
 

@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["full"] }
 # Reads the shared conformance case files. Test-only: the client itself
 # stays dependency-light.
 serde_json = "1"
+sha2 = "0.10"
 
 [lints.clippy]
 uninlined_format_args = "allow"
