@@ -9,11 +9,14 @@
 //! makes their absence a failure.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use skeg_client::metadata::{self, Metadata, Value};
 use skeg_client::resp::{Backend, Client, ConnectOptions, Error, IndexSpec, Search};
+
+#[path = "support/server_log.rs"]
+mod server_log;
 
 const USER: &str = "ana";
 const PASSWORD: &str = "live-path-pw-0";
@@ -24,11 +27,12 @@ struct Server {
     data: PathBuf,
     child: Option<Child>,
     port: u16,
+    log: Option<PathBuf>,
 }
 
 impl Server {
     fn start(bin: &str, store: &Path, data: &Path) -> Self {
-        let mut s = Self { bin: bin.to_owned(), store: store.to_owned(), data: data.to_owned(), child: None, port: 0 };
+        let mut s = Self { bin: bin.to_owned(), store: store.to_owned(), data: data.to_owned(), child: None, port: 0, log: None };
         s.launch();
         s
     }
@@ -36,6 +40,9 @@ impl Server {
     fn launch(&mut self) {
         let listen = self.data.with_extension("listen");
         let _ = std::fs::remove_file(&listen);
+        let log = self.log.get_or_insert_with(|| server_log::open("live-path").1).clone();
+        server_log::note(&log, "start");
+        let out = std::fs::OpenOptions::new().append(true).open(&log).expect("open the server log");
         let child = Command::new(&self.bin)
             .args(["--addr", "127.0.0.1:0", "--protocol", "resp3", "--tenant-strict", "--tenant-auth"])
             .arg(&self.store)
@@ -43,8 +50,8 @@ impl Server {
             .arg(&self.data)
             .env("SKEG_LISTEN_FILE", &listen)
             .env("SKEG_SHARDS", "4")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(out.try_clone().expect("the server log"))
+            .stderr(out)
             .spawn()
             .expect("start skeg");
         // Held by the guard from here: a failure while waiting still stops it.
@@ -67,6 +74,14 @@ impl Server {
     /// SIGTERM, as an operator stops it, and how the process ended: on its
     /// own within ten seconds, or killed after them.
     fn stop(&mut self) -> Stopped {
+        let stopped = self.stop_child();
+        if let Some(log) = &self.log {
+            server_log::note(log, &format!("stopped: {stopped:?}"));
+        }
+        stopped
+    }
+
+    fn stop_child(&mut self) -> Stopped {
         let Some(mut c) = self.child.take() else {
             return Stopped::NotRunning;
         };
