@@ -195,6 +195,7 @@ dependencies = [
  "bytes",
  "serde_json",
  "skeg-proto",
+ "skeg-resp3",
  "socket2 0.5.10",
  "thiserror",
  "tokio",
@@ -208,6 +209,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f522536fc83f2f10078b99897af44b4ea5d4fc44067e29954d5f959b206226c"
 dependencies = [
  "bitflags",
+ "bytes",
+ "thiserror",
+]
+
+[[package]]
+name = "skeg-resp3"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc4e0bad64ef193df791ce53c7930cc2deff55cfbfa80c84c6154673869ab97e"
+dependencies = [
  "bytes",
  "thiserror",
 ]
