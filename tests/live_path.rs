@@ -47,32 +47,55 @@ impl Server {
             .stderr(Stdio::null())
             .spawn()
             .expect("start skeg");
+        // Held by the guard from here: a failure while waiting still stops it.
+        self.child = Some(child);
         let until = Instant::now() + Duration::from_secs(30);
-        let port = loop {
+        self.port = loop {
             if let Ok(t) = std::fs::read_to_string(&listen)
                 && let Some(p) = t.strip_suffix('\n').and_then(|l| l.split_whitespace().nth(1))
             {
                 break p.parse().expect("a port");
             }
+            if let Some(status) = self.child.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
+                panic!("skeg exited before listening: {status}");
+            }
             assert!(Instant::now() < until, "no listen file");
             std::thread::sleep(Duration::from_millis(20));
         };
-        self.child = Some(child);
-        self.port = port;
     }
 
-    fn stop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            // SIGTERM: a clean stop, as an operator's.
-            let _ = Command::new("kill").arg(c.id().to_string()).status();
-            let until = Instant::now() + Duration::from_secs(10);
-            while c.try_wait().ok().flatten().is_none() && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(20));
+    /// SIGTERM, as an operator stops it, and how the process ended: on its
+    /// own within ten seconds, or killed after them.
+    fn stop(&mut self) -> Stopped {
+        let Some(mut c) = self.child.take() else {
+            return Stopped::NotRunning;
+        };
+        let sent = Command::new("kill").arg(c.id().to_string()).status();
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            if let Ok(Some(status)) = c.try_wait() {
+                return match sent {
+                    Ok(s) if s.success() => Stopped::Term(status),
+                    _ => Stopped::Other(status),
+                };
             }
-            let _ = c.kill();
-            let _ = c.wait();
+            std::thread::sleep(Duration::from_millis(20));
         }
+        let _ = c.kill();
+        let _ = c.wait();
+        Stopped::Forced
     }
+}
+
+#[derive(Debug)]
+enum Stopped {
+    /// Exited after the SIGTERM, with this status.
+    Term(std::process::ExitStatus),
+    /// Exited, but the SIGTERM was not delivered.
+    Other(#[allow(dead_code, reason = "reported through Debug")] std::process::ExitStatus),
+    /// Still running ten seconds after the SIGTERM: killed.
+    Forced,
+    NotRunning,
 }
 
 impl Drop for Server {
@@ -168,7 +191,9 @@ async fn the_durable_path_survives_a_restart() {
         info.text("incarnation").expect("an incarnation")
     };
 
-    srv.stop();
+    let stopped = srv.stop();
+    eprintln!("restart: {stopped:?}");
+    assert!(matches!(stopped, Stopped::Term(s) if s.success()), "not a clean SIGTERM stop: {stopped:?}");
     srv.launch();
 
     let mut c = login(srv.port).await;
