@@ -263,12 +263,13 @@ impl Client {
                 }
                 return Ok(f);
             }
-            let mut buf = [0u8; 64 * 1024];
-            let n = stream.read(&mut buf).await?;
-            if n == 0 {
+            // Into the decoder's own buffer: no copy, and no 64 KiB array in
+            // every future that awaits a reply.
+            let buf = self.decoder.buf_mut();
+            buf.reserve(64 * 1024);
+            if stream.read_buf(buf).await? == 0 {
                 return Err(Error::Closed);
             }
-            self.decoder.feed(&buf[..n]);
         }
     }
 
