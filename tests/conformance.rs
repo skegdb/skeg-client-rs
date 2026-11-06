@@ -16,16 +16,21 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use skeg_client::{SkegClient, VectorBackend, VectorKind};
 
+#[path = "support/server_log.rs"]
+mod server_log;
+
 struct Server {
     child: Child,
     port: u16,
     data_dir: PathBuf,
+    log: PathBuf,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let status = self.child.wait();
+        server_log::note(&self.log, &format!("killed at the end of the test: {status:?}"));
         let _ = std::fs::remove_dir_all(&self.data_dir);
     }
 }
@@ -42,6 +47,7 @@ fn spawn_server(bin: &str) -> Option<Server> {
     let port = free_port();
     let data_dir = std::env::temp_dir().join(format!("skeg-rs-conformance-{port}"));
     std::fs::create_dir_all(&data_dir).ok()?;
+    let (out, log) = server_log::open("conformance-native");
     let child = Command::new(bin)
         .args([
             "--mode",
@@ -56,8 +62,8 @@ fn spawn_server(bin: &str) -> Option<Server> {
             "--data-dir",
             data_dir.to_str()?,
         ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(out.try_clone().ok()?)
+        .stderr(out)
         .spawn()
         .ok()?;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -67,6 +73,7 @@ fn spawn_server(bin: &str) -> Option<Server> {
                 child,
                 port,
                 data_dir,
+                log,
             });
         }
         std::thread::sleep(Duration::from_millis(50));
