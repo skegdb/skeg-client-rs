@@ -14,7 +14,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use skeg_client::{SkegClient, VectorBackend, VectorKind, VectorKindV2};
+use skeg_client::{SkegClient, VectorBackend, VectorKind};
 
 struct Server {
     child: Child,
@@ -46,6 +46,8 @@ fn spawn_server(bin: &str) -> Option<Server> {
         .args([
             "--mode",
             "rw",
+            "--protocol",
+            "native",
             "--addr",
             &format!("127.0.0.1:{port}"),
             "--data-dir",
@@ -98,13 +100,7 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
                 Err(e) => {
                     let text = e.to_string();
                     if let Some(want_msg) = want.get("error_contains").and_then(Value::as_str) {
-                        // This client refuses a v2-only call on a v1 connection
-                        // itself, so the server never gets to say so. Refusing
-                        // locally satisfies a case that pins the server's own
-                        // "requires protocol version 2" refusal.
-                        let guarded = matches!(e, skeg_client::ClientError::RequiresV2(_))
-                            && want_msg.contains("protocol version 2");
-                        return if text.contains(want_msg) || guarded {
+                        return if text.contains(want_msg) {
                             Ok(())
                         } else {
                             Err(format!("error {text:?} lacks {want_msg:?}"))
@@ -122,18 +118,6 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
     match op {
         "ping" => {
             check!(c.ping());
-        }
-        "native_hello" => {
-            let caps = check!(c.native_hello());
-            if let Some(w) = want.get("capabilities") {
-                let want_version = w["protocol_version"].as_u64().unwrap() as u8;
-                let want_mask = w["vector_kind_mask"].as_u64().unwrap() as u8;
-                if caps.protocol_version != want_version || caps.vector_kind_mask != want_mask {
-                    return Err(format!(
-                        "capabilities {caps:?} != version {want_version} mask {want_mask:#b}"
-                    ));
-                }
-            }
         }
         "stats" => {
             check!(c.stats());
@@ -197,25 +181,12 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
             } else {
                 VectorBackend::DiskVamana
             };
-            if c.version() == skeg_proto::VERSION_V2 {
-                match VectorKindV2::from_wire(kind) {
-                    Some(k) => {
-                        check!(c.vindex_create_v2(name, dim, k, backend));
-                    }
-                    // A byte v2 has no name for: only a raw frame reaches the
-                    // server's refusal, which is what the case pins.
-                    None => {
-                        check!(c.vindex_create_raw_kind(name, dim, kind, backend));
-                    }
+            match VectorKind::from_wire(kind) {
+                Some(k) => {
+                    check!(c.vindex_create(name, dim, k, backend));
                 }
-            } else {
-                match VectorKind::from_wire(kind) {
-                    Some(k) => {
-                        check!(c.vindex_create(name, dim, k, backend));
-                    }
-                    None => {
-                        check!(c.vindex_create_raw_kind(name, dim, kind, backend));
-                    }
+                None => {
+                    check!(c.vindex_create_raw_kind(name, dim, kind, backend));
                 }
             }
         }
@@ -272,9 +243,9 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
     }
 
     if let Some(v) = want.get("version").and_then(Value::as_u64)
-        && u64::from(c.version()) != v
+        && v != u64::from(skeg_client::PROTOCOL_V1)
     {
-        return Err(format!("client speaks v{}, case wants v{v}", c.version()));
+        return Err(format!("client speaks v1, case wants v{v}"));
     }
     Ok(())
 }
@@ -297,16 +268,13 @@ async fn native_conformance() {
         .collect();
 
     let server = spawn_server(&bin).expect("skeg server did not start");
-    // One client per frame version: a client speaks a single version.
+    // This client speaks native v1 only: a v2 case, and the native hello,
+    // which only v2 carries, are not driven, and are counted as such.
     let mut v1 = SkegClient::connect(("127.0.0.1", server.port))
         .await
         .unwrap();
-    let mut v2 =
-        SkegClient::connect_with_version(("127.0.0.1", server.port), skeg_proto::VERSION_V2)
-            .await
-            .unwrap();
 
-    let (mut passed, mut skipped) = (0usize, 0usize);
+    let (mut passed, mut skipped, mut not_driven) = (0usize, 0usize, 0usize);
     let mut failures = Vec::new();
     for case in &cases {
         let id = case["id"].as_str().unwrap();
@@ -318,8 +286,11 @@ async fn native_conformance() {
             continue;
         }
         let version = case.get("version").and_then(Value::as_u64).unwrap_or(1);
-        let c = if version == 2 { &mut v2 } else { &mut v1 };
-        match run_case(c, case).await {
+        if version != 1 || case["op"] == "native_hello" {
+            not_driven += 1;
+            continue;
+        }
+        match run_case(&mut v1, case).await {
             Ok(()) => passed += 1,
             Err(reason) => failures.push(format!("{id}: {reason}")),
         }
@@ -331,5 +302,6 @@ async fn native_conformance() {
         failures.len(),
         failures.join("\n  ")
     );
-    eprintln!("{passed} native cases passed, {skipped} skipped (wire-only)");
+    assert!(passed > 0, "no case ran");
+    eprintln!("{passed} native cases passed, {skipped} skipped (wire-only), {not_driven} not driven (native v2)");
 }
