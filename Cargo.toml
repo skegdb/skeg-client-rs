@@ -19,6 +19,7 @@ bytes = "1"
 thiserror = "2"
 tracing = "0.1"
 socket2 = "0.5"
+skeg-resp3 = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
