@@ -61,7 +61,9 @@ Metadata is a flat map of field names to keywords or `i64` integers
 none of `( ) , = < >`, not `AND OR NOT IN BETWEEN EXISTS`, and a keyword
 that reads as an integer must be passed as `Value::Int`. Anything else is
 refused before sending; there is no escaping. A write replaces the vector
-and its metadata together. `vset_raw` sends an opaque payload as given.
+and its metadata together; without metadata the id has none afterwards.
+`vset_raw` sends an opaque payload as given; with `None` the id keeps the
+payload it had.
 
 Filters are built from the same rules: `eq`, `gt`, `ge`, `lt`, `le`,
 `between`, `in_`, `exists`, combined with `&`, `|` and `!`.

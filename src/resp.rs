@@ -320,8 +320,10 @@ impl Client {
     }
 
     /// `SKEG.VSET` with `metadata` as its payload. The write replaces the
-    /// vector and its metadata together: without metadata it has none.
-    /// Metadata over the announced `payload_max_bytes` is refused here.
+    /// vector and its metadata together: without metadata it has none. The
+    /// payload is always sent, empty without metadata, since a VSET without
+    /// one keeps the payload the id already had. Metadata over the announced
+    /// `payload_max_bytes` is refused here.
     ///
     /// # Errors
     ///
@@ -329,34 +331,32 @@ impl Client {
     /// as [`call`](Self::call).
     pub async fn vset(&mut self, name: &str, id: u64, vector: &[f32], metadata: Option<&Metadata>) -> Result<()> {
         let payload = match metadata {
-            Some(m) if !m.is_empty() => Some(metadata::encode(m)?),
-            _ => None,
+            Some(m) if !m.is_empty() => metadata::encode(m)?,
+            _ => Vec::new(),
         };
-        if let (Some(p), Some(max)) = (&payload, self.payload_max)
-            && p.len() > max
+        if let Some(max) = self.payload_max
+            && payload.len() > max
         {
             return Err(Error::Invalid(format!(
                 "metadata of {} bytes over the server's payload_max_bytes {max}",
-                p.len()
+                payload.len()
             )));
         }
-        self.vset_raw(name, id, vector, payload.as_deref()).await
+        self.vset_raw(name, id, vector, Some(&payload)).await
     }
 
-    /// `SKEG.VSET` with an opaque payload, sent as given.
+    /// `SKEG.VSET` with an opaque payload, sent as given. `None` sends no
+    /// PAYLOAD and the id keeps the payload it had; `Some(b"")` stores an
+    /// empty one in its place.
     ///
     /// # Errors
     ///
-    /// [`Error::Invalid`] for an empty payload (the wire reads it as none);
-    /// as [`call`](Self::call).
+    /// As [`call`](Self::call).
     pub async fn vset_raw(&mut self, name: &str, id: u64, vector: &[f32], payload: Option<&[u8]>) -> Result<()> {
         let id = id.to_string();
         let v = pack(vector);
         let mut args: Vec<&[u8]> = vec![b"SKEG.VSET", name.as_bytes(), id.as_bytes(), &v];
         if let Some(p) = payload {
-            if p.is_empty() {
-                return Err(Error::Invalid("an empty payload reads as none; pass None".into()));
-            }
             args.extend([b"PAYLOAD".as_slice(), p]);
         }
         ok(self.call(&args).await?)
@@ -597,6 +597,25 @@ mod tests {
         let search = args(&sent[3]);
         assert_eq!(search[5..], [b"WITHPAYLOAD".to_vec(), b"FILTER".to_vec(), b"lang = en".to_vec()]);
         assert_eq!(sent.len(), 5, "the refused metadata sent nothing");
+    }
+
+    /// Without PAYLOAD the server keeps the payload the id already had, so a
+    /// write without metadata sends an empty one, and an empty raw payload is
+    /// sent as given; only `vset_raw(.., None)` leaves the payload out.
+    #[tokio::test]
+    async fn a_write_without_metadata_replaces_the_old_metadata() {
+        let (addr, task) = peer(vec![b"%0\r\n", b"+OK\r\n", b"+OK\r\n", b"+OK\r\n", b"+OK\r\n"]).await;
+        let mut c = Client::connect(addr, &ConnectOptions::default()).await.unwrap();
+        c.vset("docs", 1, &[1.0, 0.0], None).await.unwrap();
+        c.vset("docs", 2, &[1.0, 0.0], Some(&Metadata::new())).await.unwrap();
+        c.vset_raw("docs", 3, &[1.0, 0.0], Some(b"")).await.unwrap();
+        c.vset_raw("docs", 4, &[1.0, 0.0], None).await.unwrap();
+        drop(c);
+        let sent = task.await.unwrap();
+        for f in &sent[1..4] {
+            assert_eq!(args(f)[4..], [b"PAYLOAD".to_vec(), Vec::new()]);
+        }
+        assert_eq!(args(&sent[4]).len(), 4, "None leaves PAYLOAD out");
     }
 
     #[tokio::test]
