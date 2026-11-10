@@ -227,6 +227,12 @@ async fn the_durable_path_survives_a_restart() {
     let en = metadata::eq("lang", "en").unwrap();
     assert_eq!(ids(&c.vsearch("docs", &vec(1), 10, &Search { filter: Some(&en), ..Default::default() }).await.unwrap()), [1, 5]);
     assert!(!ids(&c.vsearch("docs", &vec(4), 10, &Search::default()).await.unwrap()).contains(&4));
+
+    // A write without metadata leaves the id with none: the old fields stop matching.
+    c.vset("docs", 6, &vec(6), None).await.unwrap();
+    assert_eq!(ids(&c.vsearch("docs", &vec(2), 10, &Search { filter: Some(&it), ..Default::default() }).await.unwrap()), [2, 3]);
+    let all = c.vsearch("docs", &vec(6), 10, &Search { with_payload: true, ..Default::default() }).await.unwrap();
+    assert_eq!(all.iter().find(|h| h.id == 6).unwrap().metadata(), Some(Metadata::new()));
     drop(c);
     drop(srv);
     let _ = std::fs::remove_dir_all(&root);
