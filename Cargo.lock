@@ -264,9 +264,9 @@ dependencies = [
 
 [[package]]
 name = "skeg-proto"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f522536fc83f2f10078b99897af44b4ea5d4fc44067e29954d5f959b206226c"
+checksum = "410deb8dfe87ff8690cf90fcb3ce7de855e84b08de89736d3022fb137487bc26"
 dependencies = [
  "bitflags",
  "bytes",
@@ -275,9 +275,9 @@ dependencies = [
 
 [[package]]
 name = "skeg-resp3"
-version = "0.2.4"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc4e0bad64ef193df791ce53c7930cc2deff55cfbfa80c84c6154673869ab97e"
+checksum = "b5adf40d86a4179dc07e5751860eea0955debee38ee2131d27dd5638077c0cb8"
 dependencies = [
  "bytes",
  "thiserror",
