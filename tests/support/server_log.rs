@@ -13,9 +13,16 @@ pub fn open(name: &str) -> (File, PathBuf) {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("skeg-rs-test-logs"));
     std::fs::create_dir_all(&dir).expect("create the server log directory");
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let path = dir.join(format!("{name}-{}-{nanos}.log", std::process::id()));
-    let file = OpenOptions::new().create(true).append(true).open(&path).expect("open the server log");
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .expect("open the server log");
     eprintln!("server log: {}", path.display());
     (file, path)
 }

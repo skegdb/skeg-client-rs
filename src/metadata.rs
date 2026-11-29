@@ -62,7 +62,11 @@ pub fn as_i64(s: &str) -> Option<i64> {
 }
 
 fn invalid(what: &'static str, token: &str, why: &'static str) -> InvalidToken {
-    InvalidToken { what, token: token.to_owned(), why }
+    InvalidToken {
+        what,
+        token: token.to_owned(),
+        why,
+    }
 }
 
 /// `s` is one token the payload parser and the filter grammar both keep whole.
@@ -74,8 +78,14 @@ pub fn check_token(what: &'static str, s: &str) -> Result<(), InvalidToken> {
     if s.is_empty() {
         return Err(invalid(what, s, "empty"));
     }
-    if s.chars().any(|c| c.is_whitespace() || DELIMITERS.contains(&c)) {
-        return Err(invalid(what, s, "a character the grammar cannot carry; skeg has no escaping"));
+    if s.chars()
+        .any(|c| c.is_whitespace() || DELIMITERS.contains(&c))
+    {
+        return Err(invalid(
+            what,
+            s,
+            "a character the grammar cannot carry; skeg has no escaping",
+        ));
     }
     if RESERVED.iter().any(|r| s.eq_ignore_ascii_case(r)) {
         return Err(invalid(what, s, "a reserved word of the filter grammar"));
@@ -95,7 +105,11 @@ pub fn value_token(v: &Value) -> Result<String, InvalidToken> {
         Value::Keyword(s) => {
             check_token("metadata value", s)?;
             if as_i64(s).is_some() {
-                return Err(invalid("metadata value", s, "the server reads it as an integer; use Value::Int"));
+                return Err(invalid(
+                    "metadata value",
+                    s,
+                    "the server reads it as an integer; use Value::Int",
+                ));
             }
             Ok(s.clone())
         }
@@ -134,7 +148,12 @@ pub fn decode(blob: &[u8]) -> Metadata {
     text.split_whitespace()
         .filter_map(|tok| tok.split_once('='))
         .filter(|(k, _)| !k.is_empty())
-        .map(|(k, v)| (k.to_owned(), as_i64(v).map_or_else(|| Value::Keyword(v.to_owned()), Value::Int)))
+        .map(|(k, v)| {
+            (
+                k.to_owned(),
+                as_i64(v).map_or_else(|| Value::Keyword(v.to_owned()), Value::Int),
+            )
+        })
         .collect()
 }
 
@@ -224,7 +243,11 @@ pub fn le(name: &str, v: impl Into<Value>) -> Result<Filter, InvalidToken> {
 }
 
 /// `name BETWEEN lo AND hi`, both included. # Errors: as [`eq`].
-pub fn between(name: &str, lo: impl Into<Value>, hi: impl Into<Value>) -> Result<Filter, InvalidToken> {
+pub fn between(
+    name: &str,
+    lo: impl Into<Value>,
+    hi: impl Into<Value>,
+) -> Result<Filter, InvalidToken> {
     Ok(Filter(format!(
         "{} BETWEEN {} AND {}",
         field(name)?,
@@ -234,7 +257,10 @@ pub fn between(name: &str, lo: impl Into<Value>, hi: impl Into<Value>) -> Result
 }
 
 /// `name IN (v, ...)`, at least one value. # Errors: as [`eq`], or none given.
-pub fn in_<V: Into<Value>>(name: &str, values: impl IntoIterator<Item = V>) -> Result<Filter, InvalidToken> {
+pub fn in_<V: Into<Value>>(
+    name: &str,
+    values: impl IntoIterator<Item = V>,
+) -> Result<Filter, InvalidToken> {
     let tokens = values
         .into_iter()
         .map(|v| value_token(&v.into()))
@@ -242,7 +268,11 @@ pub fn in_<V: Into<Value>>(name: &str, values: impl IntoIterator<Item = V>) -> R
     if tokens.is_empty() {
         return Err(invalid("filter IN", name, "needs at least one value"));
     }
-    Ok(Filter(format!("{} IN ({})", field(name)?, tokens.join(", "))))
+    Ok(Filter(format!(
+        "{} IN ({})",
+        field(name)?,
+        tokens.join(", ")
+    )))
 }
 
 /// `name EXISTS`. # Errors: as [`eq`].
@@ -255,12 +285,19 @@ mod tests {
     use super::*;
 
     fn meta(pairs: &[(&str, Value)]) -> Metadata {
-        pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect()
     }
 
     #[test]
     fn fields_sorted_one_space() {
-        let m = meta(&[("year", Value::Int(-2024)), ("lang", "en".into()), ("chapter", Value::Int(3))]);
+        let m = meta(&[
+            ("year", Value::Int(-2024)),
+            ("lang", "en".into()),
+            ("chapter", Value::Int(3)),
+        ]);
         assert_eq!(encode(&m).unwrap(), b"chapter=3 lang=en year=-2024");
         assert_eq!(decode(&encode(&m).unwrap()), m);
     }
@@ -275,24 +312,65 @@ mod tests {
 
     #[test]
     fn unsafe_tokens_are_refused() {
-        for bad in ["", "a b", "a\tb", "a\u{a0}b", "a\u{2028}b", "a\u{3000}b", "a(b", "a)b", "a,b", "a=b", "a<b", "a>b", "and", "Or", "EXISTS"] {
-            assert!(encode(&meta(&[("f", bad.into())])).is_err(), "value {bad:?}");
+        for bad in [
+            "",
+            "a b",
+            "a\tb",
+            "a\u{a0}b",
+            "a\u{2028}b",
+            "a\u{3000}b",
+            "a(b",
+            "a)b",
+            "a,b",
+            "a=b",
+            "a<b",
+            "a>b",
+            "and",
+            "Or",
+            "EXISTS",
+        ] {
+            assert!(
+                encode(&meta(&[("f", bad.into())])).is_err(),
+                "value {bad:?}"
+            );
             assert!(encode(&meta(&[(bad, "x".into())])).is_err(), "name {bad:?}");
         }
         for ok in ["android", "index", "x-y", "a.b", "_", "-", "+"] {
-            assert_eq!(encode(&meta(&[("f", ok.into())])).unwrap(), format!("f={ok}").into_bytes());
+            assert_eq!(
+                encode(&meta(&[("f", ok.into())])).unwrap(),
+                format!("f={ok}").into_bytes()
+            );
         }
     }
 
     #[test]
     fn a_keyword_the_server_reads_as_i64_is_ambiguous() {
         let long_zero = format!("{}7", "0".repeat(4999));
-        for s in ["0", "7", "-7", "+7", "007", "-0", &i64::MAX.to_string(), &i64::MIN.to_string(), &long_zero] {
+        for s in [
+            "0",
+            "7",
+            "-7",
+            "+7",
+            "007",
+            "-0",
+            &i64::MAX.to_string(),
+            &i64::MIN.to_string(),
+            &long_zero,
+        ] {
             let e = encode(&meta(&[("f", s.into())])).unwrap_err();
             assert!(e.why.contains("integer"), "{s}: {e}");
         }
         let long = "1".repeat(5000);
-        for s in ["9223372036854775808", "1_000", "1e3", "0x10", "1.0", "\u{661}", "--1", &long] {
+        for s in [
+            "9223372036854775808",
+            "1_000",
+            "1e3",
+            "0x10",
+            "1.0",
+            "\u{661}",
+            "--1",
+            &long,
+        ] {
             let m = meta(&[("f", s.into())]);
             assert_eq!(decode(&encode(&m).unwrap()), m, "{s}");
         }
@@ -311,8 +389,14 @@ mod tests {
     fn filters_are_built_on_the_same_domain() {
         let f = (eq("a", 1).unwrap() & eq("b", "x").unwrap()) | !exists("c").unwrap();
         assert_eq!(f.as_str(), "((a = 1) AND (b = x)) OR (NOT (c EXISTS))");
-        assert_eq!(in_("lang", ["en", "it"]).unwrap().as_str(), "lang IN (en, it)");
-        assert_eq!(between("y", 2000, 2024).unwrap().as_str(), "y BETWEEN 2000 AND 2024");
+        assert_eq!(
+            in_("lang", ["en", "it"]).unwrap().as_str(),
+            "lang IN (en, it)"
+        );
+        assert_eq!(
+            between("y", 2000, 2024).unwrap().as_str(),
+            "y BETWEEN 2000 AND 2024"
+        );
         assert_eq!(ge("n", 0).unwrap().as_str(), "n >= 0");
         assert!(eq("lang", "a b").is_err());
         assert!(eq("lang", "12").is_err());

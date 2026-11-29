@@ -12,13 +12,12 @@ pub mod resp;
 
 use bytes::{Bytes, BytesMut};
 use skeg_proto::{
-    ErrCode, Flags, FrameParser, Op, ParseError, ServerStats, ShardStats, VERSION_V1,
-    VindexInfo, bytes_to_f32_vec, decode_bool_response, decode_mget_response,
-    decode_shards_response, decode_stats_response,
-    decode_value_response, decode_vindex_list_response, decode_vsearch_response, encode_del,
-    encode_get, encode_mget, encode_ping, encode_set, encode_shards,
-    encode_stats, encode_vdel, encode_vget, encode_vindex_create_v1, encode_vindex_drop,
-    encode_vindex_list, encode_vsearch, encode_vset,
+    ErrCode, Flags, FrameParser, Op, ParseError, ServerStats, ShardStats, VERSION_V1, VindexInfo,
+    bytes_to_f32_vec, decode_bool_response, decode_mget_response, decode_shards_response,
+    decode_stats_response, decode_value_response, decode_vindex_list_response,
+    decode_vsearch_response, encode_del, encode_get, encode_mget, encode_ping, encode_set,
+    encode_shards, encode_stats, encode_vdel, encode_vget, encode_vindex_create_v1,
+    encode_vindex_drop, encode_vindex_list, encode_vsearch, encode_vset,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, ToSocketAddrs};
@@ -50,7 +49,6 @@ pub enum ClientError {
 
     #[error("reply came back in native v{got}, sent v{sent}")]
     VersionMismatch { sent: u8, got: u8 },
-
 }
 
 pub type Result<T> = std::result::Result<T, ClientError>;

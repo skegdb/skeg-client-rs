@@ -47,7 +47,11 @@ impl ServerError {
                     && chars.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
             })
             .map(str::to_owned);
-        Self { word: word.to_owned(), code, line: line.to_owned() }
+        Self {
+            word: word.to_owned(),
+            code,
+            line: line.to_owned(),
+        }
     }
 
     /// Decided by the first word alone.
@@ -103,7 +107,11 @@ pub struct ConnectOptions {
 
 impl Default for ConnectOptions {
     fn default() -> Self {
-        Self { user: None, password: None, timeout: Duration::from_secs(5) }
+        Self {
+            user: None,
+            password: None,
+            timeout: Duration::from_secs(5),
+        }
     }
 }
 
@@ -208,14 +216,25 @@ impl Client {
     pub async fn connect(addr: impl ToSocketAddrs, options: &ConnectOptions) -> Result<Self> {
         let auth = match (&options.user, &options.password) {
             (None, None) => None,
-            (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => Some((u.as_bytes(), p.as_bytes())),
-            _ => return Err(Error::Invalid("a user needs a password, and a password a user".into())),
+            (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => {
+                Some((u.as_bytes(), p.as_bytes()))
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "a user needs a password, and a password a user".into(),
+                ));
+            }
         };
         let stream = tokio::time::timeout(options.timeout, TcpStream::connect(addr))
             .await
             .map_err(|_| Error::Timeout(options.timeout))??;
         stream.set_nodelay(true)?;
-        let mut c = Self { stream: Some(stream), decoder: FrameDecoder::new(), timeout: options.timeout, payload_max: None };
+        let mut c = Self {
+            stream: Some(stream),
+            decoder: FrameDecoder::new(),
+            timeout: options.timeout,
+            payload_max: None,
+        };
         let mut hello: Vec<&[u8]> = vec![b"HELLO", b"3"];
         if let Some((u, p)) = auth {
             hello.extend([b"AUTH".as_slice(), u, p]);
@@ -237,7 +256,11 @@ impl Client {
     ///
     /// [`Error::Server`], [`Error::Timeout`] (connection closed), I/O.
     pub async fn call(&mut self, args: &[&[u8]]) -> Result<Frame> {
-        let frame = Frame::Array(args.iter().map(|a| Frame::Bulk(Bytes::copy_from_slice(a))).collect());
+        let frame = Frame::Array(
+            args.iter()
+                .map(|a| Frame::Bulk(Bytes::copy_from_slice(a)))
+                .collect(),
+        );
         let mut out = BytesMut::new();
         encode_frame(&frame, ProtoVersion::Resp3, &mut out);
         let mut stream = self.stream.take().ok_or(Error::Closed)?;
@@ -248,9 +271,9 @@ impl Client {
         self.stream = Some(stream);
         match reply {
             Frame::Error(line) => Err(Error::Server(ServerError::parse(&line))),
-            Frame::BlobError { code, message } => {
-                Err(Error::Server(ServerError::parse(&format!("{code} {message}"))))
-            }
+            Frame::BlobError { code, message } => Err(Error::Server(ServerError::parse(&format!(
+                "{code} {message}"
+            )))),
             f => Ok(f),
         }
     }
@@ -264,7 +287,12 @@ impl Client {
     /// As [`call`](Self::call); [`Error::Protocol`] for a reply that is not a map.
     pub async fn capabilities(&mut self) -> Result<BTreeMap<String, Frame>> {
         let caps = map(self.call(&[b"SKEG.CAPABILITIES"]).await?)?;
-        let limits = caps.get("limits").cloned().map(map).transpose()?.unwrap_or_default();
+        let limits = caps
+            .get("limits")
+            .cloned()
+            .map(map)
+            .transpose()?
+            .unwrap_or_default();
         self.payload_max = match limits.get("payload_max_bytes") {
             Some(Frame::Integer(n)) => usize::try_from(*n).ok(),
             _ => None,
@@ -285,8 +313,15 @@ impl Client {
         };
         let l = spec.l.map(|l| l.to_string());
         let mut args: Vec<&[u8]> = vec![
-            b"SKEG.VINDEX.CREATE", name.as_bytes(), dim.as_bytes(), b"KIND", spec.kind.as_bytes(),
-            b"BACKEND", backend, b"PERSISTENCE", persistence,
+            b"SKEG.VINDEX.CREATE",
+            name.as_bytes(),
+            dim.as_bytes(),
+            b"KIND",
+            spec.kind.as_bytes(),
+            b"BACKEND",
+            backend,
+            b"PERSISTENCE",
+            persistence,
         ];
         if let Some(l) = &l {
             args.extend([b"L".as_slice(), l.as_bytes()]);
@@ -329,7 +364,13 @@ impl Client {
     ///
     /// [`Error::Invalid`] for metadata that cannot be carried, before sending;
     /// as [`call`](Self::call).
-    pub async fn vset(&mut self, name: &str, id: u64, vector: &[f32], metadata: Option<&Metadata>) -> Result<()> {
+    pub async fn vset(
+        &mut self,
+        name: &str,
+        id: u64,
+        vector: &[f32],
+        metadata: Option<&Metadata>,
+    ) -> Result<()> {
         let payload = match metadata {
             Some(m) if !m.is_empty() => metadata::encode(m)?,
             _ => Vec::new(),
@@ -352,7 +393,13 @@ impl Client {
     /// # Errors
     ///
     /// As [`call`](Self::call).
-    pub async fn vset_raw(&mut self, name: &str, id: u64, vector: &[f32], payload: Option<&[u8]>) -> Result<()> {
+    pub async fn vset_raw(
+        &mut self,
+        name: &str,
+        id: u64,
+        vector: &[f32],
+        payload: Option<&[u8]>,
+    ) -> Result<()> {
         let id = id.to_string();
         let v = pack(vector);
         let mut args: Vec<&[u8]> = vec![b"SKEG.VSET", name.as_bytes(), id.as_bytes(), &v];
@@ -369,10 +416,17 @@ impl Client {
     /// As [`call`](Self::call); [`Error::Protocol`] for a reply that is not f32s.
     pub async fn vget(&mut self, name: &str, id: u64) -> Result<Option<Vec<f32>>> {
         let id = id.to_string();
-        match self.call(&[b"SKEG.VGET", name.as_bytes(), id.as_bytes()]).await? {
+        match self
+            .call(&[b"SKEG.VGET", name.as_bytes(), id.as_bytes()])
+            .await?
+        {
             Frame::Null => Ok(None),
             Frame::Bulk(b) if !b.is_empty() && b.len() % 4 == 0 => Ok(Some(
-                b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),
+                b.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| f32::from_le_bytes(*c))
+                    .collect(),
             )),
             other => Err(Error::Protocol(format!("VGET answered {other:?}"))),
         }
@@ -385,7 +439,10 @@ impl Client {
     /// As [`call`](Self::call).
     pub async fn vdel(&mut self, name: &str, id: u64) -> Result<bool> {
         let id = id.to_string();
-        match self.call(&[b"SKEG.VDEL", name.as_bytes(), id.as_bytes()]).await? {
+        match self
+            .call(&[b"SKEG.VDEL", name.as_bytes(), id.as_bytes()])
+            .await?
+        {
             Frame::Integer(n @ (0 | 1)) => Ok(n == 1),
             other => Err(Error::Protocol(format!("VDEL answered {other:?}"))),
         }
@@ -396,12 +453,24 @@ impl Client {
     /// # Errors
     ///
     /// As [`call`](Self::call); [`Error::Protocol`] for a malformed reply.
-    pub async fn vsearch(&mut self, name: &str, query: &[f32], k: u32, opts: &Search<'_>) -> Result<Vec<Hit>> {
+    pub async fn vsearch(
+        &mut self,
+        name: &str,
+        query: &[f32],
+        k: u32,
+        opts: &Search<'_>,
+    ) -> Result<Vec<Hit>> {
         let k = k.to_string();
         let l = opts.l.to_string();
         let q = pack(query);
         let filter = opts.filter.map(|f| f.as_str().as_bytes().to_vec());
-        let mut args: Vec<&[u8]> = vec![b"SKEG.VSEARCH", name.as_bytes(), k.as_bytes(), l.as_bytes(), &q];
+        let mut args: Vec<&[u8]> = vec![
+            b"SKEG.VSEARCH",
+            name.as_bytes(),
+            k.as_bytes(),
+            l.as_bytes(),
+            &q,
+        ];
         if opts.with_payload {
             args.push(b"WITHPAYLOAD");
         }
@@ -413,10 +482,17 @@ impl Client {
 }
 
 /// Writes `request` and reads one whole reply, pushes skipped.
-async fn round_trip(stream: &mut TcpStream, decoder: &mut FrameDecoder, request: &[u8]) -> Result<Frame> {
+async fn round_trip(
+    stream: &mut TcpStream,
+    decoder: &mut FrameDecoder,
+    request: &[u8],
+) -> Result<Frame> {
     stream.write_all(request).await?;
     loop {
-        if let Some(f) = decoder.decode().map_err(|e| Error::Protocol(e.to_string()))? {
+        if let Some(f) = decoder
+            .decode()
+            .map_err(|e| Error::Protocol(e.to_string()))?
+        {
             if matches!(f, Frame::Push(_)) {
                 continue;
             }
@@ -463,7 +539,11 @@ fn map(f: Frame) -> Result<BTreeMap<String, Frame>> {
     };
     pairs
         .into_iter()
-        .map(|(k, v)| text(&k).map(|k| (k, v)).ok_or_else(|| Error::Protocol("a map key that is not text".into())))
+        .map(|(k, v)| {
+            text(&k)
+                .map(|k| (k, v))
+                .ok_or_else(|| Error::Protocol("a map key that is not text".into()))
+        })
         .collect()
 }
 
@@ -473,7 +553,10 @@ fn hits(f: Frame, with_payload: bool) -> Result<Vec<Hit>> {
     };
     let stride = if with_payload { 3 } else { 2 };
     if items.len() % stride != 0 {
-        return Err(Error::Protocol(format!("VSEARCH reply of {} items, not a multiple of {stride}", items.len())));
+        return Err(Error::Protocol(format!(
+            "VSEARCH reply of {} items, not a multiple of {stride}",
+            items.len()
+        )));
     }
     items
         .chunks(stride)
@@ -505,8 +588,18 @@ mod tests {
     #[test]
     fn an_error_line_gives_its_word_and_code() {
         let cases = [
-            ("ERR [NOT_FOUND] vindex 'x' not found", "ERR", Some("NOT_FOUND"), false),
-            ("BACKPRESSURE [BUSY] vsearch queue is full", "BACKPRESSURE", Some("BUSY"), true),
+            (
+                "ERR [NOT_FOUND] vindex 'x' not found",
+                "ERR",
+                Some("NOT_FOUND"),
+                false,
+            ),
+            (
+                "BACKPRESSURE [BUSY] vsearch queue is full",
+                "BACKPRESSURE",
+                Some("BUSY"),
+                true,
+            ),
             ("RATELIMITED tenant rate", "RATELIMITED", None, true),
             ("ERR wrong number of arguments", "ERR", None, false),
             ("ERR [lower] x", "ERR", None, false),
@@ -517,7 +610,11 @@ mod tests {
         ];
         for (line, word, code, retry) in cases {
             let e = ServerError::parse(line);
-            assert_eq!((e.word.as_str(), e.code.as_deref(), e.retryable()), (word, code, retry), "{line}");
+            assert_eq!(
+                (e.word.as_str(), e.code.as_deref(), e.retryable()),
+                (word, code, retry),
+                "{line}"
+            );
             assert_eq!(e.line, line);
         }
         let long = format!("ERR [{}] x", "A".repeat(33));
@@ -526,13 +623,19 @@ mod tests {
 
     #[test]
     fn options_never_print_the_password() {
-        let o = ConnectOptions { user: Some("ana".into()), password: Some("s3cret".into()), ..Default::default() };
+        let o = ConnectOptions {
+            user: Some("ana".into()),
+            password: Some("s3cret".into()),
+            ..Default::default()
+        };
         assert!(!format!("{o:?}").contains("s3cret"));
     }
 
     /// A peer that answers each request with the next canned reply and keeps
     /// what it was sent.
-    async fn peer(replies: Vec<&'static [u8]>) -> (std::net::SocketAddr, tokio::task::JoinHandle<Vec<Frame>>) {
+    async fn peer(
+        replies: Vec<&'static [u8]>,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<Vec<Frame>>) {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         let task = tokio::spawn(async move {
@@ -564,7 +667,12 @@ mod tests {
 
     fn args(f: &Frame) -> Vec<Vec<u8>> {
         let Frame::Array(a) = f else { panic!("{f:?}") };
-        a.iter().map(|x| match x { Frame::Bulk(b) => b.to_vec(), _ => panic!() }).collect()
+        a.iter()
+            .map(|x| match x {
+                Frame::Bulk(b) => b.to_vec(),
+                _ => panic!(),
+            })
+            .collect()
     }
 
     #[tokio::test]
@@ -577,25 +685,65 @@ mod tests {
             b"-ERR [NOT_FOUND] vindex 'docs' not found\r\n",
         ])
         .await;
-        let opts = ConnectOptions { user: Some("ana".into()), password: Some("pw".into()), ..Default::default() };
+        let opts = ConnectOptions {
+            user: Some("ana".into()),
+            password: Some("pw".into()),
+            ..Default::default()
+        };
         let mut c = Client::connect(addr, &opts).await.unwrap();
         c.capabilities().await.unwrap();
         let m: Metadata = [("lang".to_owned(), "en".into())].into_iter().collect();
         c.vset("docs", 7, &[1.0, 0.0], Some(&m)).await.unwrap();
-        let too_big: Metadata = [("lang".to_owned(), "english".into())].into_iter().collect();
-        assert!(matches!(c.vset("docs", 8, &[1.0, 0.0], Some(&too_big)).await, Err(Error::Invalid(_))));
+        let too_big: Metadata = [("lang".to_owned(), "english".into())]
+            .into_iter()
+            .collect();
+        assert!(matches!(
+            c.vset("docs", 8, &[1.0, 0.0], Some(&too_big)).await,
+            Err(Error::Invalid(_))
+        ));
         let f = metadata::eq("lang", "en").unwrap();
-        let hits = c.vsearch("docs", &[1.0, 0.0], 5, &Search { with_payload: true, filter: Some(&f), ..Default::default() }).await.unwrap();
+        let hits = c
+            .vsearch(
+                "docs",
+                &[1.0, 0.0],
+                5,
+                &Search {
+                    with_payload: true,
+                    filter: Some(&f),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, 7);
         assert_eq!(hits[0].metadata().unwrap(), m);
         assert_eq!(c.vindex_info("docs").await.unwrap(), None);
         drop(c);
         let sent = task.await.unwrap();
-        assert_eq!(args(&sent[0]), [b"HELLO".to_vec(), b"3".to_vec(), b"AUTH".to_vec(), b"ana".to_vec(), b"pw".to_vec()]);
-        assert_eq!(args(&sent[2])[4..], [b"PAYLOAD".to_vec(), b"lang=en".to_vec()]);
+        assert_eq!(
+            args(&sent[0]),
+            [
+                b"HELLO".to_vec(),
+                b"3".to_vec(),
+                b"AUTH".to_vec(),
+                b"ana".to_vec(),
+                b"pw".to_vec()
+            ]
+        );
+        assert_eq!(
+            args(&sent[2])[4..],
+            [b"PAYLOAD".to_vec(), b"lang=en".to_vec()]
+        );
         let search = args(&sent[3]);
-        assert_eq!(search[5..], [b"WITHPAYLOAD".to_vec(), b"FILTER".to_vec(), b"lang = en".to_vec()]);
+        assert_eq!(
+            search[5..],
+            [
+                b"WITHPAYLOAD".to_vec(),
+                b"FILTER".to_vec(),
+                b"lang = en".to_vec()
+            ]
+        );
         assert_eq!(sent.len(), 5, "the refused metadata sent nothing");
     }
 
@@ -604,10 +752,17 @@ mod tests {
     /// sent as given; only `vset_raw(.., None)` leaves the payload out.
     #[tokio::test]
     async fn a_write_without_metadata_replaces_the_old_metadata() {
-        let (addr, task) = peer(vec![b"%0\r\n", b"+OK\r\n", b"+OK\r\n", b"+OK\r\n", b"+OK\r\n"]).await;
-        let mut c = Client::connect(addr, &ConnectOptions::default()).await.unwrap();
+        let (addr, task) = peer(vec![
+            b"%0\r\n", b"+OK\r\n", b"+OK\r\n", b"+OK\r\n", b"+OK\r\n",
+        ])
+        .await;
+        let mut c = Client::connect(addr, &ConnectOptions::default())
+            .await
+            .unwrap();
         c.vset("docs", 1, &[1.0, 0.0], None).await.unwrap();
-        c.vset("docs", 2, &[1.0, 0.0], Some(&Metadata::new())).await.unwrap();
+        c.vset("docs", 2, &[1.0, 0.0], Some(&Metadata::new()))
+            .await
+            .unwrap();
         c.vset_raw("docs", 3, &[1.0, 0.0], Some(b"")).await.unwrap();
         c.vset_raw("docs", 4, &[1.0, 0.0], None).await.unwrap();
         drop(c);
@@ -621,8 +776,14 @@ mod tests {
     #[tokio::test]
     async fn a_refused_login_is_a_server_error() {
         let (addr, _task) = peer(vec![b"-WRONGPASS invalid username-password pair\r\n"]).await;
-        let opts = ConnectOptions { user: Some("ana".into()), password: Some("s3cret".into()), ..Default::default() };
-        let Err(Error::Server(e)) = Client::connect(addr, &opts).await else { panic!("refused") };
+        let opts = ConnectOptions {
+            user: Some("ana".into()),
+            password: Some("s3cret".into()),
+            ..Default::default()
+        };
+        let Err(Error::Server(e)) = Client::connect(addr, &opts).await else {
+            panic!("refused")
+        };
         assert_eq!(e.word, "WRONGPASS");
         assert!(!e.line.contains("s3cret"));
     }
@@ -662,7 +823,9 @@ mod tests {
                 }
             }
         });
-        let mut c = Client::connect(addr, &ConnectOptions::default()).await.unwrap();
+        let mut c = Client::connect(addr, &ConnectOptions::default())
+            .await
+            .unwrap();
         {
             let call = c.call(&[b"ECHO", b"A"]);
             tokio::pin!(call);
@@ -683,7 +846,10 @@ mod tests {
     #[tokio::test]
     async fn a_late_reply_is_unknown_and_closes_the_connection() {
         let (addr, _task) = peer(vec![b"%0\r\n"]).await;
-        let opts = ConnectOptions { timeout: Duration::from_millis(200), ..Default::default() };
+        let opts = ConnectOptions {
+            timeout: Duration::from_millis(200),
+            ..Default::default()
+        };
         let mut c = Client::connect(addr, &opts).await.unwrap();
         assert!(matches!(c.vdel("docs", 1).await, Err(Error::Timeout(_))));
         assert!(matches!(c.vdel("docs", 1).await, Err(Error::Closed)));

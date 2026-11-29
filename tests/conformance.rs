@@ -30,7 +30,10 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let status = self.child.wait();
-        server_log::note(&self.log, &format!("killed at the end of the test: {status:?}"));
+        server_log::note(
+            &self.log,
+            &format!("killed at the end of the test: {status:?}"),
+        );
         let _ = std::fs::remove_dir_all(&self.data_dir);
     }
 }
@@ -96,7 +99,9 @@ fn vector_of(v: &Value) -> Vec<f32> {
 fn case_file(name: &str) -> String {
     use sha2::Digest;
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
-    let provenance: Value = serde_json::from_str(&std::fs::read_to_string(here.join("PROVENANCE.json")).unwrap()).unwrap();
+    let provenance: Value =
+        serde_json::from_str(&std::fs::read_to_string(here.join("PROVENANCE.json")).unwrap())
+            .unwrap();
     let root = std::env::var_os("SKEG_CONFORMANCE_DIR").map_or(here, PathBuf::from);
     let body = std::fs::read(root.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let got = format!("{:x}", sha2::Sha256::digest(&body));
@@ -135,7 +140,8 @@ async fn run_case(c: &mut SkegClient, case: &Value) -> Result<(), String> {
                     // The code and the reason, each when the case names it.
                     if let Some(code) = want.get("error_code").and_then(Value::as_u64) {
                         match &e {
-                            skeg_client::ClientError::Server { code: got, .. } if u64::from(*got as u8) == code => {}
+                            skeg_client::ClientError::Server { code: got, .. }
+                                if u64::from(*got as u8) == code => {}
                             other => return Err(format!("error {other:?} is not code {code}")),
                         }
                     }
@@ -292,7 +298,10 @@ const NEEDS_V2_STATE: &[&str] = &["vindex.list.v1.refuses.turboquant"];
 #[tokio::test]
 async fn native_conformance() {
     let Ok(bin) = std::env::var("SKEG_BIN") else {
-        assert!(std::env::var("SKEG_REQUIRE_SERVER").as_deref() != Ok("1"), "SKEG_REQUIRE_SERVER=1: set SKEG_BIN");
+        assert!(
+            std::env::var("SKEG_REQUIRE_SERVER").as_deref() != Ok("1"),
+            "SKEG_REQUIRE_SERVER=1: set SKEG_BIN"
+        );
         eprintln!("skipping: set SKEG_BIN");
         return;
     };
@@ -322,7 +331,10 @@ async fn native_conformance() {
             continue;
         }
         let version = case.get("version").and_then(Value::as_u64).unwrap_or(1);
-        if version != 1 || case["op"] == "native_hello" || NEEDS_V2_STATE.contains(&case["id"].as_str().unwrap()) {
+        if version != 1
+            || case["op"] == "native_hello"
+            || NEEDS_V2_STATE.contains(&case["id"].as_str().unwrap())
+        {
             not_driven += 1;
             continue;
         }
@@ -339,5 +351,7 @@ async fn native_conformance() {
         failures.join("\n  ")
     );
     assert!(passed > 0, "no case ran");
-    eprintln!("{passed} native cases passed, {skipped} skipped (wire-only), {not_driven} not driven (native v2)");
+    eprintln!(
+        "{passed} native cases passed, {skipped} skipped (wire-only), {not_driven} not driven (native v2)"
+    );
 }
