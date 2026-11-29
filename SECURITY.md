@@ -1,11 +1,12 @@
 # Security policy
 
-Report vulnerabilities privately using
-[GitHub private vulnerability reporting](https://github.com/skegdb/skeg-client-rs/security/advisories/new).
-Private reporting is enabled for this repository. Include the affected version,
-deployment profile, reproduction and impact; remove production credentials and
-customer data from attachments.
+Report vulnerabilities through
+[Skeg’s private vulnerability reporting form](https://github.com/skegdb/skeg/security/advisories/new).
+Name the affected component (skeg-client-rs) and version. Include the Skeg server
+version if relevant, the deployment context, steps to reproduce and the
+potential impact. Remove credentials and private data from attachments.
 
-Do not publish exploit details in an issue. There is no announced security
-mailbox or response-time SLA. Use the private report for follow-up and coordinated
-disclosure. General non-sensitive bugs can use the public issue tracker.
+Keep vulnerability details out of public issues. Use the private report
+for follow-up and coordinated disclosure.
+
+Use the [issue tracker](https://github.com/skegdb/skeg-client-rs/issues) for general non-sensitive bugs.
