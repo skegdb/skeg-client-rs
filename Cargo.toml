@@ -13,13 +13,13 @@ categories = ["database", "api-bindings"]
 
 [dependencies]
 # Keep this repo independently buildable in CI and downstream clones.
-skeg-proto = "0.2"
+skeg-proto = "0.3"
 tokio = { version = "1", features = ["full"] }
 bytes = "1"
 thiserror = "2"
 tracing = "0.1"
 socket2 = "0.5"
-skeg-resp3 = "0.2"
+skeg-resp3 = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

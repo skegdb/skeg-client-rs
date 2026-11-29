@@ -17,7 +17,7 @@ use skeg_proto::{
     decode_shards_response, decode_stats_response,
     decode_value_response, decode_vindex_list_response, decode_vsearch_response, encode_del,
     encode_get, encode_mget, encode_ping, encode_set, encode_shards,
-    encode_stats, encode_vdel, encode_vget, encode_vindex_create, encode_vindex_drop,
+    encode_stats, encode_vdel, encode_vget, encode_vindex_create_v1, encode_vindex_drop,
     encode_vindex_list, encode_vsearch, encode_vset,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -355,7 +355,7 @@ impl SkegClient {
         backend: VectorBackend,
     ) -> Result<()> {
         let id = self.next_id();
-        self.send(encode_vindex_create(
+        self.send(encode_vindex_create_v1(
             id,
             name,
             dim,
@@ -388,7 +388,7 @@ impl SkegClient {
         backend: VectorBackend,
     ) -> Result<()> {
         let id = self.next_id();
-        self.send(encode_vindex_create(id, name, dim, kind, backend.wire()))
+        self.send(encode_vindex_create_v1(id, name, dim, kind, backend.wire()))
             .await?;
         let frame = self.recv_frame(id).await?;
         match frame.header.op {
